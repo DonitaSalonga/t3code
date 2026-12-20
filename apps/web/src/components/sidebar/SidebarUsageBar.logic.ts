@@ -4,14 +4,35 @@ import type {
   ServerProvider,
   ServerProviderUsageWindow,
 } from "@t3tools/contracts";
-import { remainingPercent } from "@t3tools/shared/usageLimits";
+import { claudeScopedWindowId, remainingPercent } from "@t3tools/shared/usageLimits";
 
 /** Probes run on a schedule; a reading older than this no longer says what is left. */
 export const USAGE_STALE_MS = 30 * 60_000;
 
+/**
+ * `useNowMinute()` is UTC text like `2026-12-20T08:24` with no zone. `Date.parse` reads zoneless
+ * text as local time, which skews every countdown by the viewer's UTC offset, so pin it to UTC.
+ */
+export function nowFromMinute(minute: string): number {
+  return /^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(minute) ? Date.parse(`${minute}:00Z`) : Number.NaN;
+}
+
+export type UsageTone = "plenty" | "moderate" | "low" | "unknown";
+
+/** Green above 50% left, yellow above 20% through 50%, red at 20% or less. */
+export function toneForRemaining(percent: number | null | undefined): UsageTone {
+  if (typeof percent !== "number" || !Number.isFinite(percent)) return "unknown";
+  if (percent > 50) return "plenty";
+  if (percent > 20) return "moderate";
+  return "low";
+}
+
+export type LimitReading =
+  | { readonly kind: "ok" | "stale"; readonly window: ServerProviderUsageWindow }
+  | { readonly kind: "notReported" };
+
 export type UsageBarState =
-  | { readonly kind: "ok"; readonly window: ServerProviderUsageWindow }
-  | { readonly kind: "stale"; readonly window: ServerProviderUsageWindow }
+  | { readonly kind: "readings"; readonly main: LimitReading; readonly weekly: LimitReading }
   | { readonly kind: "needsAccess" }
   | { readonly kind: "unavailable"; readonly message: string | undefined }
   | { readonly kind: "noData" };
@@ -38,21 +59,34 @@ export function tightestWindow(
   return tightest;
 }
 
+// A model-scoped weekly allowance blocks one model only, so it is not the account's weekly bar.
+const isScopedWindow = (window: ServerProviderUsageWindow) =>
+  window.id.startsWith(claudeScopedWindowId(""));
+
+function readingOf(window: ServerProviderUsageWindow | null, stale: boolean): LimitReading {
+  return window === null ? { kind: "notReported" } : { kind: stale ? "stale" : "ok", window };
+}
+
 function stateOf(provider: ServerProvider, now: number): UsageBarState {
   const limits = provider.usageLimits;
   if (!limits) return { kind: "noData" };
   if (limits.needsUsageAccess) return { kind: "needsAccess" };
-  const window = tightestWindow(limits.windows);
-  if (window === null) {
+  if (limits.windows.length === 0) {
     return limits.unavailable
       ? { kind: "unavailable", message: limits.unavailable.message }
       : { kind: "noData" };
   }
-  // A failed probe keeps the last good bars, so the reading can be old or marked unavailable.
-  const checked = Date.parse(limits.checkedAt);
+  // A failed probe keeps the last good bars, so a reading can be old or marked unavailable.
   // An unreadable clock or timestamp counts as stale: never show an unverified reading as fresh.
+  const checked = Date.parse(limits.checkedAt);
   const stale = limits.unavailable !== undefined || !(now - checked <= USAGE_STALE_MS);
-  return { kind: stale ? "stale" : "ok", window };
+  const weekly = limits.windows.filter((w) => w.kind === "weekly" && !isScopedWindow(w));
+  const main = limits.windows.filter((w) => w.kind !== "weekly");
+  return {
+    kind: "readings",
+    main: readingOf(tightestWindow(main), stale),
+    weekly: readingOf(tightestWindow(weekly), stale),
+  };
 }
 
 export function buildUsageBarRows(

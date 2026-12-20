@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { ModelSelection, ServerProvider } from "@t3tools/contracts";
-import { formatResetsIn } from "@t3tools/shared/usageLimitsCopy";
 import { remainingPercent } from "@t3tools/shared/usageLimits";
+import { formatResetsIn } from "@t3tools/shared/usageLimitsCopy";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 import { CheckIcon, GaugeIcon, PlusIcon } from "lucide-react";
@@ -11,50 +11,100 @@ import { useNowMinute } from "../../hooks/useNowMinute";
 import { usePrimarySettings, useUpdatePrimarySettings } from "../../hooks/useSettings";
 import { primaryServerProvidersAtom } from "../../state/server";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { buildUsageBarRows, selectionForAccount, type UsageBarRow } from "./SidebarUsageBar.logic";
+import {
+  buildUsageBarRows,
+  nowFromMinute,
+  selectionForAccount,
+  toneForRemaining,
+  type LimitReading,
+  type UsageBarRow,
+  type UsageTone,
+} from "./SidebarUsageBar.logic";
 
-function useRowText(row: UsageBarRow, now: number) {
+const TONE_FILL: Record<UsageTone, string> = {
+  plenty: "bg-success",
+  moderate: "bg-warning",
+  low: "bg-destructive",
+  unknown: "bg-muted-foreground/40",
+};
+
+/** One labeled bar. The percentage and a tone word are text too, so color is never the only cue. */
+function LimitBar({
+  label,
+  reading,
+  now,
+}: {
+  readonly label: string;
+  readonly reading: LimitReading;
+  readonly now: number;
+}) {
   const gt = useGT();
   const m = useMessages();
+  if (reading.kind === "notReported") {
+    return (
+      <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
+        <span>{label}</span>
+        <span>{gt`Not reported`}</span>
+      </div>
+    );
+  }
+  const left = remainingPercent(reading.window);
+  const stale = reading.kind === "stale";
+  const tone = stale ? "unknown" : toneForRemaining(left);
+  const toneWord =
+    tone === "plenty"
+      ? gt`plenty left`
+      : tone === "moderate"
+        ? gt`moderate`
+        : tone === "low"
+          ? gt`low`
+          : gt`out of date`;
+  const resets = formatResetsIn(reading.window, now, m);
+  const summary = [label, gt`${{ left }}% left`, toneWord, resets].filter(Boolean).join(", ");
+  return (
+    <div className="flex flex-col gap-0.5">
+      <div className="flex items-center justify-between gap-2 text-2xs">
+        <span className="truncate">{label}</span>
+        <span className={stale ? "text-muted-foreground" : ""}>
+          {gt`${{ left }}% left`}
+          {stale ? ` · ${gt`out of date`}` : null}
+        </span>
+      </div>
+      <div
+        role="meter"
+        aria-label={summary}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={left}
+        aria-valuetext={summary}
+        className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
+      >
+        <div className={`h-full ${TONE_FILL[tone]}`} style={{ width: `${left}%` }} />
+      </div>
+      {resets ? <span className="text-2xs text-muted-foreground">{resets}</span> : null}
+    </div>
+  );
+}
+
+function RowBars({ row, now }: { readonly row: UsageBarRow; readonly now: number }) {
+  const gt = useGT();
   const { state } = row;
-  if (state.kind === "ok" || state.kind === "stale") {
-    const left = remainingPercent(state.window);
-    const resets = formatResetsIn(state.window, now, m);
-    const stale = state.kind === "stale";
-    return {
-      percent: left,
-      stale,
-      text: gt`${{ left }}% left`,
-      detail: [state.window.label, resets, stale ? gt`out of date` : null]
-        .filter(Boolean)
-        .join(" · "),
-    };
+  if (state.kind === "readings") {
+    const mainLabel = state.main.kind === "notReported" ? gt`Session` : state.main.window.label;
+    return (
+      <div className="flex flex-col gap-1.5">
+        <LimitBar label={mainLabel} reading={state.main} now={now} />
+        <LimitBar label={gt`Weekly`} reading={state.weekly} now={now} />
+      </div>
+    );
   }
   const text =
     state.kind === "needsAccess"
-      ? gt`Allow usage access`
+      ? gt`Allow usage access to see limits`
       : state.kind === "unavailable"
-        ? gt`Usage unavailable`
+        ? (state.message ?? gt`Usage unavailable`)
         : gt`No usage data`;
-  return {
-    percent: null,
-    stale: false,
-    text,
-    detail: state.kind === "unavailable" ? (state.message ?? "") : "",
-  };
-}
-
-function Meter({ percent, stale }: { readonly percent: number | null; readonly stale: boolean }) {
-  return (
-    <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-      {percent !== null ? (
-        <div
-          className={stale ? "h-full bg-muted-foreground/50" : "h-full bg-foreground/70"}
-          style={{ width: `${percent}%` }}
-        />
-      ) : null}
-    </div>
-  );
+  return <span className="text-2xs text-muted-foreground">{text}</span>;
 }
 
 function AccountRow({
@@ -68,32 +118,25 @@ function AccountRow({
   readonly active: boolean;
   readonly onSelect: () => void;
 }) {
-  const text = useRowText(row, now);
   return (
     <button
       type="button"
       onClick={onSelect}
       aria-pressed={active}
-      className="flex w-full flex-col gap-1 rounded-md px-2 py-1.5 text-left hover:bg-accent focus-visible:outline-2"
+      className="flex w-full flex-col gap-1.5 rounded-md px-2 py-1.5 text-left hover:bg-accent focus-visible:outline-2"
     >
-      <span className="flex items-center justify-between gap-2 text-xs">
-        <span className="flex min-w-0 items-center gap-1.5">
-          {active ? <CheckIcon className="size-3.5 shrink-0" /> : <span className="size-3.5" />}
-          <span className="truncate font-medium">{row.label}</span>
-        </span>
-        <span className={text.stale ? "text-muted-foreground" : ""}>{text.text}</span>
+      <span className="flex items-center gap-1.5 text-xs">
+        {active ? <CheckIcon className="size-3.5 shrink-0" /> : <span className="size-3.5" />}
+        <span className="truncate font-medium">{row.label}</span>
       </span>
-      <Meter percent={text.percent} stale={text.stale} />
-      {text.detail ? (
-        <span className="pl-5 text-2xs text-muted-foreground">{text.detail}</span>
-      ) : null}
+      <RowBars row={row} now={now} />
     </button>
   );
 }
 
 export const SidebarUsageBar = memo(function SidebarUsageBar() {
   const providers = useAtomValue(primaryServerProvidersAtom);
-  const now = Date.parse(useNowMinute());
+  const now = nowFromMinute(useNowMinute());
   const defaultSelection = usePrimarySettings((settings) => settings.defaultModelSelection);
   const rows = buildUsageBarRows(providers, now);
   const activeId = defaultSelection?.instanceId ?? null;
@@ -126,7 +169,6 @@ function UsageBarBody({
   const gt = useGT();
   const navigate = useNavigate();
   const updateSettings = useUpdatePrimarySettings();
-  const activeText = useRowText(active, now);
 
   const switchTo = (row: UsageBarRow) => {
     const target = providers.find((provider) => provider.instanceId === row.instanceId);
@@ -141,21 +183,15 @@ function UsageBarBody({
           <button
             type="button"
             aria-label={gt`Agent usage and accounts`}
-            className="flex w-full flex-col gap-1 rounded-md bg-sidebar-control-surface px-2 py-1.5 text-left text-xs text-sidebar-foreground hover:bg-sidebar-row-hover"
+            className="flex w-full flex-col gap-1.5 rounded-md bg-sidebar-control-surface px-2 py-1.5 text-left text-xs text-sidebar-foreground hover:bg-sidebar-row-hover"
           />
         }
       >
-        <span className="flex items-center justify-between gap-2">
-          <span className="flex min-w-0 items-center gap-1.5">
-            <GaugeIcon className="size-3.5 shrink-0" />
-            <span className="truncate">{active.label}</span>
-          </span>
-          <span className={activeText.stale ? "text-muted-foreground" : ""}>{activeText.text}</span>
+        <span className="flex items-center gap-1.5">
+          <GaugeIcon className="size-3.5 shrink-0" />
+          <span className="truncate">{active.label}</span>
         </span>
-        <Meter percent={activeText.percent} stale={activeText.stale} />
-        {activeText.detail ? (
-          <span className="text-2xs text-muted-foreground">{activeText.detail}</span>
-        ) : null}
+        <RowBars row={active} now={now} />
       </PopoverTrigger>
       <PopoverPopup side="top" sideOffset={6} className="w-72">
         <div className="flex flex-col gap-1 p-1">
