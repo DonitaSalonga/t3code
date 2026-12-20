@@ -14,6 +14,7 @@ import {
   buildUsageBarRows,
   nowFromMinute,
   selectionForAccount,
+  switchAccount,
   tightestWindow,
   toneForRemaining,
 } from "./SidebarUsageBar.logic";
@@ -162,5 +163,29 @@ describe("selectionForAccount", () => {
     expect(selectionForAccount(provider("b"), current)?.model).toBe("m2");
     expect(selectionForAccount(provider("b", undefined, ["x"]), current)?.model).toBe("x");
     expect(selectionForAccount(provider("b", undefined, []), current)).toBeNull();
+  });
+});
+
+describe("switchAccount", () => {
+  const current = { instanceId: ProviderInstanceId.make("a"), model: "m1" } as ModelSelection;
+
+  it("sets both the default and the composer's remembered provider", () => {
+    const calls: string[] = [];
+    const selection = switchAccount({
+      target: provider("b"),
+      current,
+      setDefault: (s) => calls.push(`default:${s.instanceId}:${s.model}`),
+      setSticky: (s) => calls.push(`sticky:${s.instanceId}:${s.model}`),
+    });
+    expect(selection?.instanceId).toBe("b");
+    expect(calls).toEqual(["default:b:m1", "sticky:b:m1"]);
+  });
+
+  it("changes nothing when the account is missing or has no model", () => {
+    const calls: string[] = [];
+    const sinks = { setDefault: () => calls.push("d"), setSticky: () => calls.push("s") };
+    expect(switchAccount({ target: undefined, current, ...sinks })).toBeNull();
+    expect(switchAccount({ target: provider("b", undefined, []), current, ...sinks })).toBeNull();
+    expect(calls).toEqual([]);
   });
 });

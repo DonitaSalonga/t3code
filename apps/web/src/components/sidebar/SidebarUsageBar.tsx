@@ -8,13 +8,14 @@ import { CheckIcon, GaugeIcon, PlusIcon } from "lucide-react";
 import { memo } from "react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
+import { useComposerDraftStore } from "../../composerDraftStore";
 import { usePrimarySettings, useUpdatePrimarySettings } from "../../hooks/useSettings";
 import { primaryServerProvidersAtom } from "../../state/server";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import {
   buildUsageBarRows,
   nowFromMinute,
-  selectionForAccount,
+  switchAccount,
   toneForRemaining,
   type LimitReading,
   type UsageBarRow,
@@ -170,11 +171,13 @@ function UsageBarBody({
   const navigate = useNavigate();
   const updateSettings = useUpdatePrimarySettings();
 
-  const switchTo = (row: UsageBarRow) => {
-    const target = providers.find((provider) => provider.instanceId === row.instanceId);
-    const selection = target ? selectionForAccount(target, defaultSelection) : null;
-    if (selection) updateSettings({ defaultModelSelection: selection });
-  };
+  const switchTo = (row: UsageBarRow) =>
+    switchAccount({
+      target: providers.find((provider) => provider.instanceId === row.instanceId),
+      current: defaultSelection,
+      setDefault: (selection) => updateSettings({ defaultModelSelection: selection }),
+      setSticky: (selection) => useComposerDraftStore.getState().setStickyModelSelection(selection),
+    });
 
   return (
     <Popover>
@@ -195,9 +198,6 @@ function UsageBarBody({
       </PopoverTrigger>
       <PopoverPopup side="top" sideOffset={6} className="w-72">
         <div className="flex flex-col gap-1 p-1">
-          <p className="px-2 pb-1 text-2xs text-muted-foreground">
-            {gt`New threads use the checked account. Existing threads keep theirs.`}
-          </p>
           {rows.map((row) => (
             <AccountRow
               key={row.instanceId}

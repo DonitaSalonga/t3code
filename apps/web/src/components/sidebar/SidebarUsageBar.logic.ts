@@ -114,3 +114,22 @@ export function selectionForAccount(
     target.models.find((entry) => entry.slug === current?.model)?.slug ?? target.models[0]?.slug;
   return model === undefined ? null : ({ instanceId: target.instanceId, model } as ModelSelection);
 }
+
+/**
+ * Make `target` the account new threads and fresh drafts use. The composer remembers the last
+ * provider picked (sticky) ahead of the saved default, so both are set or the click seems ignored.
+ * A thread that already started keeps its own provider.
+ */
+export function switchAccount(input: {
+  readonly target: ServerProvider | undefined;
+  readonly current: ModelSelection | null;
+  readonly setDefault: (selection: ModelSelection) => void;
+  readonly setSticky: (selection: ModelSelection) => void;
+}): ModelSelection | null {
+  const selection = input.target ? selectionForAccount(input.target, input.current) : null;
+  if (selection) {
+    input.setDefault(selection);
+    input.setSticky(selection);
+  }
+  return selection;
+}
