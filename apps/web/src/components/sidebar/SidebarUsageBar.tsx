@@ -9,6 +9,7 @@ import { memo } from "react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useComposerDraftStore } from "../../composerDraftStore";
+import { useComposerProviderStore } from "../../composerProviderStore";
 import { usePrimarySettings, useUpdatePrimarySettings } from "../../hooks/useSettings";
 import { primaryServerProvidersAtom } from "../../state/server";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -140,7 +141,8 @@ export const SidebarUsageBar = memo(function SidebarUsageBar() {
   const now = nowFromMinute(useNowMinute());
   const defaultSelection = usePrimarySettings((settings) => settings.defaultModelSelection);
   const rows = buildUsageBarRows(providers, now);
-  const activeId = defaultSelection?.instanceId ?? null;
+  const composerId = useComposerProviderStore((state) => state.instanceId);
+  const activeId = composerId ?? defaultSelection?.instanceId ?? null;
   const active = rows.find((row) => row.instanceId === activeId) ?? rows[0];
   if (!active) return null;
   return (
@@ -178,6 +180,11 @@ function UsageBarBody({
       setDefault: (selection) => updateSettings({ defaultModelSelection: selection }),
       setSticky: (selection) => useComposerDraftStore.getState().setStickyModelSelection(selection),
     });
+  const onPick = (row: UsageBarRow) => {
+    const selection = switchTo(row);
+    if (selection)
+      useComposerProviderStore.getState().select?.(selection.instanceId, selection.model);
+  };
 
   return (
     <Popover>
@@ -204,7 +211,7 @@ function UsageBarBody({
               row={row}
               now={now}
               active={row.instanceId === active.instanceId}
-              onSelect={() => switchTo(row)}
+              onSelect={() => onPick(row)}
             />
           ))}
           <div className="mt-1 flex flex-col border-t pt-1">
